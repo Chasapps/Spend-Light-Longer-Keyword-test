@@ -145,18 +145,49 @@ function parseRules(text) {
 // flexible matcher to support multi-word (e.g., "paypal pypl")
 function matchesKeyword(descLower, keywordLower){
   if (!keywordLower) return false;
-  const parts = String(keywordLower).split(/\s+/).filter(Boolean);
-  let pos = 0;
+
+  // Normalize description to word tokens (letters/numbers/&/._ become words)
+  // Everything else becomes space so \b word boundaries behave nicely.
+  const normDesc = descLower
+    .toLowerCase()
+    .replace(/[^a-z0-9&._]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Split the keyword into parts; each part must match a WHOLE word in order.
+  const parts = String(keywordLower).toLowerCase().split(/\s+/).filter(Boolean);
+  if (!parts.length) return false;
+
+  // Build a regex for each part with word boundaries, escaped safely.
+  let cursor = 0;
   for (const p of parts){
-    const i = descLower.indexOf(p, pos);
-    if (i === -1) return false;
-    pos = i + p.length;
+    const esc = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`\\b${esc}\\b`, 'g'); // whole word only
+    re.lastIndex = cursor;
+    const m = re.exec(normDesc);
+    if (!m) return false;          // this part not found as a whole word
+    cursor = m.index + m[0].length; // enforce order for multi-word keys
   }
   return true;
-  
 }
+function categorise(txns, rules){
+  const sorted = [...rules].sort((a,b) => b.keyword.length - a.keyword.length);
+  for (const t of txns){
+    const descLower = String(t.desc || t.description || "").toLowerCase();
+    const amount = Math.abs(Number(t.amount || t.debit || 0));
+    let matched = null;
 
-function categorise(txns, rules) {
+    for (const r of sorted){
+      if (matchesKeyword(descLower, r.keyword)){
+        matched = r.category;
+        break;
+      }
+    }
+    if (matched && matched.toUpperCase() === "PETROL" && amount <= 2){ matched = "COFFEE"; }
+    t.category = matched || "UNCATEGORISED";
+  }
+}
+function categoriseold(txns, rules) {
   for (const t of txns) {
     const descLower = String(t.desc || t.description || "").toLowerCase();
     const amount = Math.abs(Number(t.amount || t.debit || 0));
